@@ -9,6 +9,7 @@ import pandas as pd
 from datetime import datetime
 
 from lbr_parser import parse_lbr_invoice
+from readable_parser import parse_lbr_invoice_readable, is_readable_pdf
 from excel_generator import generate_billsync_excel
 
 # ── Page config ───────────────────────────────────────────────────────────────
@@ -78,7 +79,13 @@ for idx, file in enumerate(uploaded_files):
         text=f"Processing {file.name}  ({idx + 1}/{len(uploaded_files)})...",
     )
     try:
-        data = parse_lbr_invoice(file.read())
+        pdf_bytes = file.read()
+        if is_readable_pdf(pdf_bytes):
+            data = parse_lbr_invoice_readable(pdf_bytes)
+            data["_parse_mode"] = "Readable (Direct)"
+        else:
+            data = parse_lbr_invoice(pdf_bytes)
+            data["_parse_mode"] = "OCR (Tesseract)"
         data["_filename"] = file.name
         parsed_invoices.append(data)
     except Exception as e:
@@ -114,6 +121,9 @@ for tab, inv in zip(tabs, parsed_invoices):
     with tab:
         header = inv.get("header", {})
         summary = inv.get("summary", {})
+
+        parse_mode = inv.get("_parse_mode", "Unknown")
+        st.caption(f"Parse mode: **{parse_mode}**")
 
         # Header info
         c1, c2, c3 = st.columns(3)
