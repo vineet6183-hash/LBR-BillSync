@@ -9,6 +9,7 @@ import pandas as pd
 from datetime import datetime
 
 from lbr_parser import parse_lbr_invoice
+from readable_parser import parse_lbr_invoice_readable, is_readable_pdf
 from excel_generator import generate_billsync_excel
 
 # ── Page config ───────────────────────────────────────────────────────────────
@@ -59,6 +60,9 @@ with st.sidebar:
         help="Upload one or more LBR law-firm invoice PDFs for extraction.",
     )
     st.divider()
+    if uploaded_files:
+        process_clicked = st.button("Process Files", use_container_width=True, type="primary")
+    st.divider()
     st.caption("LBR Extraction to BillSync v1.0")
 
 # ── Main ──────────────────────────────────────────────────────────────────────
@@ -68,26 +72,38 @@ if not uploaded_files:
     st.info("Upload one or more LBR invoice PDFs in the sidebar to begin.")
     st.stop()
 
-# ── Parse uploads ─────────────────────────────────────────────────────────────
-parsed_invoices = []
-progress = st.progress(0, text="Processing invoices...")
+if "parsed_invoices" not in st.session_state:
+    st.session_state.parsed_invoices = None
 
-for idx, file in enumerate(uploaded_files):
-    progress.progress(
-        (idx) / len(uploaded_files),
-        text=f"Processing {file.name}  ({idx + 1}/{len(uploaded_files)})...",
-    )
-    try:
-        data = parse_lbr_invoice(file.read())
-        data["_filename"] = file.name
-        parsed_invoices.append(data)
-    except Exception as e:
-        st.error(f"Failed to parse **{file.name}**: {e}")
+if process_clicked:
+    parsed = []
+    progress = st.progress(0, text="Processing invoices...")
 
-progress.progress(1.0, text="Done!")
+    for idx, file in enumerate(uploaded_files):
+        progress.progress(
+            (idx) / len(uploaded_files),
+            text=f"Processing {file.name}  ({idx + 1}/{len(uploaded_files)})...",
+        )
+        try:
+            pdf_bytes = file.read()
+            if is_readable_pdf(pdf_bytes):
+                data = parse_lbr_invoice_readable(pdf_bytes)
+                data["_parse_mode"] = "Readable (Direct)"
+            else:
+                data = parse_lbr_invoice(pdf_bytes)
+                data["_parse_mode"] = "OCR (Tesseract)"
+            data["_filename"] = file.name
+            parsed.append(data)
+        except Exception as e:
+            st.error(f"Failed to parse **{file.name}**: {e}")
+
+    progress.progress(1.0, text="Done!")
+    st.session_state.parsed_invoices = parsed
+
+parsed_invoices = st.session_state.parsed_invoices
 
 if not parsed_invoices:
-    st.warning("No invoices could be parsed.")
+    st.info("Upload PDFs and click **Process Files** in the sidebar to begin.")
     st.stop()
 
 # ── Summary cards ─────────────────────────────────────────────────────────────
@@ -114,6 +130,9 @@ for tab, inv in zip(tabs, parsed_invoices):
     with tab:
         header = inv.get("header", {})
         summary = inv.get("summary", {})
+
+        parse_mode = inv.get("_parse_mode", "Unknown")
+        st.caption(f"Parse mode: **{parse_mode}**")
 
         # Header info
         c1, c2, c3 = st.columns(3)
